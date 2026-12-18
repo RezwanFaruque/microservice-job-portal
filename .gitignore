@@ -1,3 +1,5 @@
 /job-service/node_modules
 /job-service/src/uploads
 /user-service/node_modules
+/user-service/dist
+/resume-assistant-service/node_modules

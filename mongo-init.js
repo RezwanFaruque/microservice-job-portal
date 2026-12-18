@@ -11,3 +11,10 @@ db.createUser({
     pwd:'job_service',
     roles:[{role:"readWrite",db:"job_service"}]
 });
+
+db = db.getSiblingDB('resume_assistant');
+db.createUser({
+  user: 'resume_assistant',
+  pwd: 'resume_assistant',
+  roles: [{ role: 'readWrite', db: 'resume_assistant' }],
+});

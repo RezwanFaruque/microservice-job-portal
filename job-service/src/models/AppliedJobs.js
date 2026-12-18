@@ -34,6 +34,12 @@ const appliedJobs = new mongoose.Schema({
         ref: 'UserCache',
     },
 
+    status: {
+        type: String,
+        enum: ['pending', 'reviewed', 'shortlisted', 'rejected', 'hired'],
+        default: 'pending',
+    },
+
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
 

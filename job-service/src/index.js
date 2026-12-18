@@ -5,6 +5,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 const { connectQueue } = require("./rabbitmq");
 const routes = require('./routes');
+const adminRoutes = require('./adminRoutes');
 const { startUserConsumer } = require('./consumer/userConsumer');
 
 
@@ -45,6 +46,7 @@ init();
 
 
 app.use('/api/jobs', routes);
+app.use('/api/admin', adminRoutes);
 app.use('/', (req, res) => {
     res.send('Job Service is running');
 });

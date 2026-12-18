@@ -6,6 +6,8 @@ const userCacheSchema = new mongoose.Schema({
     userName : { type: String},
     email : { type: String},
     userType : {type: String},
+    jobCategory: [{ type: String, trim: true }],
+    skills: [{ type: String, trim: true }],
     company : {
         name : { type: String },
         location : { type: String },

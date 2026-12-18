@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 
-const authMiddleware = (req, res, next) => {
+const adminAuthMiddleware = (req, res, next) => {
     try {
         const authHeader = req.headers.authorization;
 
@@ -9,16 +9,17 @@ const authMiddleware = (req, res, next) => {
         }
 
         const token = authHeader.split(' ')[1];
-
         const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secretkey');
 
-        // attach user info to request
-        req.user = decoded;
+        if (decoded.userType !== 'admin' || !decoded.adminId) {
+            return res.status(403).json({ message: 'Forbidden: Admin access required' });
+        }
 
+        req.admin = decoded;
         next();
     } catch (error) {
         return res.status(401).json({ message: 'Unauthorized: Invalid token' });
     }
 };
 
-module.exports = authMiddleware;
+module.exports = adminAuthMiddleware;

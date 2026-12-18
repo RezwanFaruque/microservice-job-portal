@@ -86,14 +86,20 @@ const getJob = async(req, res) => {
             });
         }
 
-        const datafilter = {};
+        const datafilter = {
+            $and: [
+                { $or: [{ status: 'active' }, { status: { $exists: false } }, { status: null }] },
+            ],
+        };
         const keywords = getQueryValues(keyword || search || title);
         if (keywords.length) {
             const keywordPattern = new RegExp(escapeRegex(keywords.join(' ')), 'i');
-            datafilter.$or = [
-                { title: keywordPattern },
-                { description: keywordPattern },
-            ];
+            datafilter.$and.push({
+                $or: [
+                    { title: keywordPattern },
+                    { description: keywordPattern },
+                ],
+            });
         }
 
         const categoryValues = getQueryValues(category);
@@ -181,7 +187,10 @@ const getJobDetails= async(req, res) =>{
     try {
         
         const { id } = req.params;
-        const job = await Job.findOne({_id: id}).populate({
+        const job = await Job.findOne({
+                _id: id,
+                $or: [{ status: 'active' }, { status: { $exists: false } }, { status: null }],
+            }).populate({
                 path: 'category',
                 select: 'id name'
             }).lean();
@@ -481,4 +490,191 @@ const getMyAppliedJobs = async (req, res) => {
     }
 };
 
-module.exports = { createJob , getJob , getJobDetails ,createCategory , getAllCategory , getJobFilterInfo , applidedJobs, getMyAppliedJobs };
+function normalizeSuggestionList(value, field) {
+    if (value === undefined || value === null) return [];
+
+    let values = value;
+    if (typeof values === 'string') {
+        const trimmed = values.trim();
+        if (!trimmed) return [];
+        try {
+            const parsed = JSON.parse(trimmed);
+            values = Array.isArray(parsed) ? parsed : trimmed.split(',');
+        } catch (error) {
+            values = trimmed.split(',');
+        }
+    }
+
+    if (!Array.isArray(values) || values.length > 50
+        || values.some((item) => typeof item !== 'string' || !item.trim() || item.trim().length > 100)) {
+        return { error: `${field} must be an array of up to 50 non-empty strings, each 100 characters or fewer` };
+    }
+
+    return [...new Set(values.map((item) => item.trim()))];
+}
+
+function skillAppearsIn(text, skill) {
+    if (!text || !skill) return false;
+    const pattern = new RegExp(
+        `(?:^|[^A-Za-z0-9+#])${escapeRegex(skill)}(?=$|[^A-Za-z0-9+#])`,
+        'i'
+    );
+    return pattern.test(text);
+}
+
+const getSuggestedJobs = async (req, res) => {
+    try {
+        if (req.user?.userType && req.user.userType !== 'job_seeker') {
+            return res.status(403).json({
+                success: false,
+                message: 'Suggested jobs are available for job seekers',
+            });
+        }
+
+        const body = req.body || {};
+        const pageNumber = Number(body.page ?? req.query.page ?? 1);
+        const pageLimit = Number(body.limit ?? req.query.limit ?? 10);
+
+        if (!Number.isInteger(pageNumber) || pageNumber < 1
+            || !Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) {
+            return res.status(400).json({
+                success: false,
+                message: 'Page must be a positive integer and limit must be between 1 and 100',
+            });
+        }
+
+        const bodyHasCriteria = Object.prototype.hasOwnProperty.call(body, 'jobCategory')
+            || Object.prototype.hasOwnProperty.call(body, 'skills');
+
+        let jobCategory = normalizeSuggestionList(
+            bodyHasCriteria ? body.jobCategory : undefined,
+            'jobCategory'
+        );
+        let skills = normalizeSuggestionList(
+            bodyHasCriteria ? body.skills : undefined,
+            'skills'
+        );
+
+        if (jobCategory?.error) {
+            return res.status(400).json({ success: false, message: jobCategory.error });
+        }
+        if (skills?.error) {
+            return res.status(400).json({ success: false, message: skills.error });
+        }
+
+        if (!bodyHasCriteria) {
+            if (!mongoose.Types.ObjectId.isValid(req.user?.userId)) {
+                return res.status(401).json({
+                    success: false,
+                    message: 'Unauthorized: Invalid user identity',
+                });
+            }
+
+            const cachedUser = await UserCache.findOne({ userId: req.user.userId })
+                .select('jobCategory skills')
+                .lean();
+            jobCategory = Array.isArray(cachedUser?.jobCategory) ? cachedUser.jobCategory.filter(Boolean) : [];
+            skills = Array.isArray(cachedUser?.skills) ? cachedUser.skills.filter(Boolean) : [];
+        }
+
+        if (!jobCategory.length && !skills.length) {
+            return res.status(400).json({
+                success: false,
+                message: 'Provide jobCategory or skills, or save them on your profile',
+            });
+        }
+
+        const categoryNames = jobCategory.map((name) => name.toLowerCase());
+        const matchingCategories = categoryNames.length
+            ? await JobCategory.find({
+                $or: jobCategory.map((name) => ({
+                    name: new RegExp(`^${escapeRegex(name)}$`, 'i'),
+                })),
+            }).select('_id name').lean()
+            : [];
+        const categoryIds = matchingCategories.map((category) => category._id);
+
+        const matchClauses = [];
+        if (categoryIds.length) {
+            matchClauses.push({ category: { $in: categoryIds } });
+        }
+        for (const skill of skills) {
+            const pattern = new RegExp(escapeRegex(skill), 'i');
+            matchClauses.push({ title: pattern }, { description: pattern });
+        }
+
+        const data = {
+            total: 0,
+            jobs: [],
+            page: pageNumber,
+            limit: pageLimit,
+            totalPages: 0,
+            criteria: { jobCategory, skills },
+        };
+
+        if (!matchClauses.length) {
+            return res.status(200).send({
+                message: 'No suggested jobs found',
+                data,
+            });
+        }
+
+        const jobs = await Job.find({
+            $and: [
+                { $or: [{ status: 'active' }, { status: { $exists: false } }, { status: null }] },
+                { $or: matchClauses },
+            ],
+        }).populate({
+            path: 'category',
+            select: 'id name',
+        }).lean();
+
+        const ranked = jobs.flatMap((job) => {
+            const categoryName = job.category?.name || '';
+            const matchedCategory = categoryNames.includes(categoryName.toLowerCase());
+            const matchedSkills = skills.filter((skill) => (
+                skillAppearsIn(job.title, skill) || skillAppearsIn(job.description, skill)
+            ));
+
+            if (!matchedCategory && !matchedSkills.length) return [];
+
+            return [{
+                ...job,
+                match: {
+                    category: matchedCategory ? categoryName : null,
+                    skills: matchedSkills,
+                    score: (matchedCategory ? 3 : 0) + (matchedSkills.length * 2),
+                },
+            }];
+        }).sort((left, right) => {
+            const byScore = right.match.score - left.match.score;
+            if (byScore) return byScore;
+            return new Date(right.createdAt) - new Date(left.createdAt);
+        });
+
+        const skip = (pageNumber - 1) * pageLimit;
+        const pageJobs = ranked.slice(skip, skip + pageLimit);
+        const jobsWithEmployer = await Promise.all(
+            pageJobs.map(async (job) => ({
+                ...job,
+                postedBy: await resolvePostedBy(job.postedBy),
+            }))
+        );
+
+        data.total = ranked.length;
+        data.jobs = jobsWithEmployer;
+        data.totalPages = Math.ceil(ranked.length / pageLimit);
+
+        return res.status(200).send({
+            message: ranked.length ? 'Suggested jobs found' : 'No suggested jobs found',
+            data,
+        });
+    } catch (error) {
+        return res.status(500).json({
+            success: false,
+            message: error.message,
+        });
+    }
+};
+
+module.exports = { createJob , getJob , getJobDetails ,createCategory , getAllCategory , getJobFilterInfo , applidedJobs, getMyAppliedJobs, getSuggestedJobs };

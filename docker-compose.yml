@@ -27,6 +27,19 @@ services:
       - mongodb
       - rabbitmq
 
+  resume-assistant-service:
+    build: ./resume-assistant-service
+    container_name: resume-assistant-service
+    restart: unless-stopped
+    ports:
+      - "5002:5002"
+    env_file:
+      - ./resume-assistant-service/.env
+    environment:
+      MONGO_URI: mongodb://resume_assistant:resume_assistant@mongodb:27017/resume_assistant?authSource=resume_assistant
+    depends_on:
+      - mongodb
+
   mongodb:
     image: mongo:7
     container_name: mongodb

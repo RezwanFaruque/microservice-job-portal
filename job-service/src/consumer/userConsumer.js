@@ -41,17 +41,21 @@ async function startUserConsumer (){
 
 async function userCacheSync(data) {
   try {
-    const { _id, userName, email, userType, company, createdAt } = data;
+    const { _id, userName, email, userType, company, createdAt, jobCategory, skills } = data;
+    const update = {
+      userName,
+      email,
+      userType,
+      company,
+      createdAt: createdAt || new Date(),
+    };
+
+    if (Array.isArray(jobCategory)) update.jobCategory = jobCategory;
+    if (Array.isArray(skills)) update.skills = skills;
 
     const updatedUser = await UserCache.findOneAndUpdate(
       { userId: _id },
-      {
-        userName,
-        email,
-        userType,
-        company,
-        createdAt: createdAt || new Date(),
-      },
+      update,
       { upsert: true, new: true }
     );
     return updatedUser;

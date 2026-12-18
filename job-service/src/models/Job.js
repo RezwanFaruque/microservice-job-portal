@@ -18,6 +18,11 @@ const jobSchema = new mongoose.Schema({
         enum: ['student-level', 'entry-level', 'mid-level', 'senior-level'],
     },
     postedBy : { type: mongoose.Schema.Types.ObjectId, ref: 'UserCache', required: true },
+    status: {
+        type: String,
+        enum: ['pending', 'active', 'inactive', 'closed', 'rejected'],
+        default: 'active',
+    },
     applicationDeadline: {type: Date},
     createdAt : { type: Date, default: Date.now },
     updatedAt : { type: Date, default: Date.now }
